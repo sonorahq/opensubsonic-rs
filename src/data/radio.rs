@@ -18,4 +18,7 @@ pub struct InternetRadioStation {
     /// Home page URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home_page_url: Option<String>,
+    /// Cover art ID of an image the server keeps for the station (OpenSubsonic, Navidrome).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_art: Option<String>,
 }

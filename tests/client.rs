@@ -482,3 +482,26 @@ async fn binary_endpoint_json_failure_is_api_error() {
     assert!(matches!(err, Error::Api(_)), "got {err:?}");
     assert_eq!(err.api_error_code(), Some(SubsonicErrorCode::NotFound));
 }
+
+// ── Internet radio ──────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn internet_radio_stations_read_cover_art() {
+    let server = MockServer::start().await;
+    Mock::given(path("/rest/getInternetRadioStations"))
+        .respond_with(json_response(&ok_envelope(json!({
+            "internetRadioStations": {"internetRadioStation": [
+                {"id": "1", "name": "Arrow", "streamUrl": "https://arrow.example/stream",
+                 "coverArt": "ra-1_6740a1f0"},
+                {"id": "2", "name": "Plain", "streamUrl": "https://plain.example/stream"}
+            ]}
+        }))))
+        .mount(&server)
+        .await;
+    let stations = token_client(&server)
+        .get_internet_radio_stations()
+        .await
+        .unwrap();
+    assert_eq!(stations[0].cover_art.as_deref(), Some("ra-1_6740a1f0"));
+    assert_eq!(stations[1].cover_art, None);
+}
