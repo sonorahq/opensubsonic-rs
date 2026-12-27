@@ -32,6 +32,9 @@ pub type ByteStream =
 
 /// Default Subsonic REST API protocol version.
 const DEFAULT_API_VERSION: &str = "1.16.1";
+/// The most bytes an answer may take once unpacked. A few megabytes of gzip unpack into tens of
+/// gigabytes, so a server could otherwise use up all the memory of whoever asks it.
+const LARGEST_BODY: usize = 128 * 1024 * 1024;
 /// Default client identifier sent with every request.
 const DEFAULT_CLIENT_NAME: &str = "opensubsonic-rs";
 
@@ -194,7 +197,7 @@ impl Client {
     async fn load_envelope(&self, url: Url) -> Result<SubsonicResponseInner, Error> {
         log::debug!("GET {}", redact_url(&url));
         let resp = self.http.get(url).send().await?.error_for_status()?;
-        let text = resp.text().await?;
+        let text = text_within(resp).await?;
         parse_envelope(&text)
     }
 
@@ -212,7 +215,7 @@ impl Client {
             .to_lowercase();
 
         if content_type.contains("application/json") || content_type.contains("text/json") {
-            let text = resp.text().await?;
+            let text = text_within(resp).await?;
             parse_envelope(&text)?;
             // Status is ok but content-type is JSON: something unexpected happened.
             return Err(Error::Parse(
@@ -276,7 +279,7 @@ impl Client {
             .send()
             .await?
             .error_for_status()?;
-        let text = resp.text().await?;
+        let text = text_within(resp).await?;
         let mut map = parse_envelope(&text)?.data;
         take_field(&mut map, key)
     }
@@ -319,6 +322,24 @@ impl Client {
             open_subsonic: inner.open_subsonic.unwrap_or(false),
         })
     }
+}
+
+/// The body of `resp`, refused once it unpacks to more than [`LARGEST_BODY`].
+async fn body_within(mut resp: reqwest::Response) -> Result<Vec<u8>, Error> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > LARGEST_BODY {
+            return Err(Error::Parse("the answer is too large".into()));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// [`body_within`] as text, with anything that is not UTF-8 replaced.
+async fn text_within(resp: reqwest::Response) -> Result<String, Error> {
+    let body = body_within(resp).await?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Remove `key` from `map` and deserialize it; a missing key is a parse error.
